@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lightweight Tracker</title>
+  <meta name="description" content="CPU-only aerial object tracking. Draw one box; Kalman prediction, a MOSSE correlation filter and a confidence-gated state machine keep the lock.">
+  <meta name="theme-color" content="#171721">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/logo-32.png">
+  <link rel="apple-touch-icon" href="assets/logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=11">
+</head>
+<body class="locked">
+
+  <!-- ============ Navigation ============ -->
+  <header class="nav" id="nav">
+    <div class="nav-inner">
+      <a class="brand" href="#top" aria-label="Lightweight Tracker home" data-home>
+        <img class="brand-logo" src="assets/logo.png" alt="" width="28" height="28">
+        <span>Lightweight Tracker</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a class="pill-link" href="#workspace">Workspace</a>
+        <a class="pill-link" href="#matchers">Matchers</a>
+        <a class="pill-link" href="#analysis">Analysis</a>
+        <a class="pill-link" href="#multi">Multi-target</a>
+        <a class="pill-link" href="#terminal">Terminal</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button class="btn btn-primary" type="button" data-open-video>Open video</button>
+        <button class="menu-btn" type="button" aria-label="Open menu" aria-expanded="false" data-menu>
+          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 9h14M2 13h14" stroke="#ededf3" stroke-width="1.5"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="mobile-menu">
+      <a href="#workspace">Workspace</a>
+      <a href="#matchers">Matchers</a>
+      <a href="#analysis">Analysis</a>
+      <a href="#multi">Multi-target</a>
+      <a href="#terminal">Terminal</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============ Hero stage: photo, targets, scroll-zoom into the laptop ============ -->
+    <section class="scrolly" id="top" data-drop>
+      <div class="stage">
+        <canvas id="hero-canvas" aria-hidden="true"></canvas>
+        <div class="hero-shade" aria-hidden="true"></div>
+
+        <!-- the laptop's display; grows into the full workspace as you scroll -->
+        <div class="screen" id="screen" aria-hidden="true">
+          <div class="app" id="app">
+            <div class="app-bar">
+              <div class="app-file">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.5" y="3.5" width="9" height="9" rx="1.5" stroke="#ededf3"/><path d="M10.5 6.5l4-2v7l-4-2" stroke="#ededf3" stroke-linejoin="round"/></svg>
+                <span data-file-name>tent_ridge_demo.mp4</span>
+                <span class="app-dim num" data-frame>Frame 000000</span>
+              </div>
+              <div class="seg seg-mode" role="radiogroup" aria-label="Tracking mode" data-modes hidden>
+                <button type="button" role="radio" aria-checked="true" class="on" data-mode="single">Single</button>
+                <button type="button" role="radio" aria-checked="false" data-mode="multi">Multi</button>
+              </div>
+              <div class="seg" role="radiogroup" aria-label="Matcher">
+                <button type="button" role="radio" aria-checked="true" class="on" data-matcher="MOSSE">MOSSE</button>
+                <button type="button" role="radio" aria-checked="false" data-matcher="CSRT">CSRT</button>
+                <button type="button" role="radio" aria-checked="false" data-matcher="KCF">KCF</button>
+                <button type="button" role="radio" aria-checked="false" data-matcher="NCC">NCC</button>
+              </div>
+              <div class="app-actions">
+                <div class="ov-menu" data-ov-menu>
+                  <button class="btn btn-quiet btn-sm ov-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="ov-pop" data-ov-trigger>
+                    Overlays <span class="ov-count num" data-ov-count>5/5</span>
+                    <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+                  </button>
+                  <div class="ov-pop" id="ov-pop" role="group" aria-label="Overlays" data-ov-pop hidden>
+                    <div class="toggle">Box <button class="switch on" type="button" role="switch" aria-checked="true" aria-label="Box" data-ov="box"></button></div>
+                    <div class="toggle">Center dot <button class="switch on" type="button" role="switch" aria-checked="true" aria-label="Center dot" data-ov="center"></button></div>
+                    <div class="toggle">Labels <button class="switch on" type="button" role="switch" aria-checked="true" aria-label="Labels" data-ov="labels"></button></div>
+                    <div class="toggle">Prediction <button class="switch on" type="button" role="switch" aria-checked="true" aria-label="Prediction" data-ov="pred"></button></div>
+                    <div class="toggle">Search region <button class="switch on" type="button" role="switch" aria-checked="true" aria-label="Search region" data-ov="search"></button></div>
+                    <p class="ov-note" data-ov-note hidden>Prediction and search region are drawn in single-target mode.</p>
+                  </div>
+                </div>
+                <button class="btn btn-quiet btn-sm" type="button" data-open-video>Open video</button>
+                <button class="btn btn-ghost btn-sm" type="button" data-export>Export</button>
+              </div>
+            </div>
+
+            <div class="app-video">
+              <canvas id="feed" aria-label="Live tracking view" role="img"></canvas>
+              <div class="feed-tags"><span class="tag tag-live" data-live><i></i><span data-live-text>LIVE</span></span><span class="tag" data-feed-target>P0</span></div>
+
+              <!-- real-video session (workspace.js) -->
+              <div class="feed-progress" data-progress hidden>
+                <span data-progress-text>Uploading</span>
+                <span class="progress-track"><b data-progress-bar></b></span>
+              </div>
+
+              <div class="setup-choice" data-choice hidden>
+                <div class="choice-card" role="dialog" aria-modal="false" aria-labelledby="choice-title">
+                  <p class="choice-meta num" data-video-meta></p>
+                  <h3 class="h-sm" id="choice-title">What are you tracking?</h3>
+                  <div class="choice-grid">
+                    <button type="button" class="choice-option" data-choose="single">
+                      <svg viewBox="0 0 64 40" fill="none" aria-hidden="true">
+                        <path d="M22 9h-6v6M42 9h6v6M48 25v6h-6M16 25v6h6" stroke="#ededf3" stroke-width="1.6"/>
+                        <circle cx="32" cy="20" r="3" fill="#ededf3"/>
+                      </svg>
+                      <b>Single target</b>
+                      <span>One object. Choose any of the four matchers and see the prediction and search region.</span>
+                    </button>
+                    <button type="button" class="choice-option" data-choose="multi">
+                      <svg viewBox="0 0 64 40" fill="none" aria-hidden="true">
+                        <rect x="6" y="12" width="14" height="16" rx="1" stroke="#ededf3" stroke-width="1.6"/>
+                        <rect x="25" y="6" width="14" height="16" rx="1" stroke="#ededf3" stroke-opacity=".6" stroke-width="1.4"/>
+                        <rect x="44" y="18" width="14" height="16" rx="1" stroke="#ededf3" stroke-opacity=".6" stroke-width="1.4"/>
+                      </svg>
+                      <b>Multi target</b>
+                      <span>Several look-alike objects. Mark each one, and identities are kept apart by motion. Uses MOSSE.</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="setup-bar" data-setupbar hidden>
+                <button type="button" class="setup-mode" data-change-mode aria-label="Change tracking mode">
+                  <span data-setup-mode>Single target</span>
+                  <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+                </button>
+                <span class="setup-hint" data-setup-hint>Drag a box around the target</span>
+                <button type="button" class="btn btn-quiet btn-sm" data-clear>Clear</button>
+                <button type="button" class="btn btn-primary btn-sm" data-run disabled>Run tracking</button>
+              </div>
+
+              <div class="feed-msg" data-feed-msg role="status" hidden></div>
+            </div>
+
+            <aside class="app-side">
+              <div class="side-block">
+                <div class="side-row"><span class="badge" data-badge data-state="TRACKING">TRACKING</span><span class="app-dim" data-focus-label>Primary</span></div>
+                <div class="conf-big"><span class="num" data-conf>0.91</span><small>confidence</small></div>
+                <dl class="mini-stats">
+                  <div><dt>Lost frames</dt><dd class="num" data-lost>0</dd></div>
+                  <div><dt>Tracks</dt><dd class="num" data-ntracks>0</dd></div>
+                  <div><dt>Reacquired</dt><dd class="num" data-reacq>0</dd></div>
+                  <div><dt>Box x,y,w,h</dt><dd class="num" data-box>—</dd></div>
+                </dl>
+              </div>
+              <div class="side-block grow">
+                <div class="side-head"><span data-list-title>Tracks</span><span class="app-dim" data-list-hint>Click to make primary</span></div>
+                <div class="track-list" data-tracks></div>
+              </div>
+            </aside>
+
+            <div class="app-bottom">
+              <div class="chart-head"><span><span data-chart-title>Confidence · primary target</span><span class="num app-dim chart-thr">strong 0.70 · weak 0.45</span></span><div class="keys-hint"><kbd>Space</kbd> play <kbd>→</kbd> step <kbd>Q</kbd> home</div></div>
+              <canvas id="conf-chart" aria-hidden="true"></canvas>
+              <canvas id="state-strip" aria-hidden="true"></canvas>
+              <div class="app-controls">
+                <div class="ctrl-group">
+                  <button class="ctrl main" type="button" aria-label="Pause" data-play>
+                    <svg class="i-pause" viewBox="0 0 14 14"><path d="M4 2h2v10H4zM8 2h2v10H8z" fill="currentColor"/></svg>
+                    <svg class="i-play" viewBox="0 0 14 14"><path d="M4 2l8 5-8 5z" fill="currentColor"/></svg>
+                  </button>
+                  <button class="ctrl" type="button" aria-label="Step one frame" data-step><svg viewBox="0 0 14 14"><path d="M11 2v10M2 2l7 5-7 5z" fill="#ededf3" stroke="#ededf3" stroke-width="1.2"/></svg></button>
+                  <button class="ctrl" type="button" aria-label="Restart" data-restart><svg viewBox="0 0 14 14" fill="none"><path d="M3 7a4 4 0 1 0 1.2-2.9M3 2.5v2.3h2.3" stroke="#ededf3" stroke-width="1.4"/></svg></button>
+                </div>
+                <div class="speed" role="radiogroup" aria-label="Playback speed">
+                  <button type="button" data-speed="0.25">0.25×</button><button type="button" data-speed="0.5">0.5×</button><button type="button" class="on" data-speed="1">1×</button><button type="button" data-speed="2">2×</button><button type="button" data-speed="4">4×</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="screen-glare" aria-hidden="true"></div>
+        </div>
+
+        <div class="hero-content" id="hero-content">
+          <h1 class="visually-hidden">Lightweight Tracker</h1>
+          <form class="capture" data-capture novalidate>
+            <label class="capture-input">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 13V4M6.5 7.5L10 4l3.5 3.5M4 13v2.5h12V13" stroke="#ededf3" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg>
+              <span class="capture-text">Upload a video to start tracking</span>
+              <input type="file" accept="video/*,.mov,.mp4,.m4v,.avi,.mkv" hidden>
+            </label>
+            <button class="capture-btn" type="submit" hidden>Start tracking</button>
+          </form>
+          <p class="capture-note" aria-live="polite"></p>
+        </div>
+
+        <div class="drop-overlay" aria-hidden="true">Drop to load video</div>
+      </div>
+      <span class="scrolly-end" id="workspace" aria-hidden="true"></span>
+    </section>
+
+    <!-- ============ Matchers ============ -->
+    <section class="section" id="matchers">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="eyebrow">Matchers</span>
+          <h2 class="h-lg">Four matchers.<br>One interface.</h2>
+          <p class="lede">Every backend implements the same IMatcher interface, so the engine, the state machine and the visualizer stay the same when you switch.</p>
+        </div>
+        <div class="grid grid-4">
+          <article class="card matcher-card reveal">
+            <svg class="glyph" viewBox="0 0 200 64" aria-hidden="true">
+              <defs><radialGradient id="gPeak"><stop offset="0" stop-color="#ededf3" stop-opacity=".9"/><stop offset="1" stop-color="#ededf3" stop-opacity="0"/></radialGradient></defs>
+              <path d="M0 58 C40 58 60 56 80 50 C92 46 96 8 100 6 C104 8 108 46 120 50 C140 56 160 58 200 58" fill="none" stroke="#ededf3" stroke-width="1.4"/>
+              <circle cx="100" cy="10" r="14" fill="url(#gPeak)" opacity=".5"/>
+            </svg>
+            <h3 class="h-sm">MOSSE <span class="tag">Default</span></h3>
+            <p>An adaptive correlation filter learned in the Fourier domain. It adapts fastest and does best on small, fast targets.</p>
+            <div class="flag">--matcher mosse</div>
+          </article>
+          <article class="card matcher-card reveal">
+            <svg class="glyph" viewBox="0 0 200 64" aria-hidden="true">
+              <g fill="none" stroke="#ededf3" stroke-width="1"><rect x="70" y="8" width="60" height="48" rx="2" stroke-opacity=".9"/><rect x="80" y="16" width="40" height="32" stroke-opacity=".55"/><rect x="90" y="24" width="20" height="16" stroke-opacity=".3"/></g>
+              <g fill="#ededf3" fill-opacity=".35"><rect x="20" y="22" width="30" height="4"/><rect x="20" y="30" width="22" height="4"/><rect x="20" y="38" width="26" height="4"/><rect x="150" y="22" width="30" height="4"/><rect x="158" y="30" width="22" height="4"/><rect x="154" y="38" width="26" height="4"/></g>
+            </svg>
+            <h3 class="h-sm">CSRT</h3>
+            <p>A discriminative filter with channel and spatial reliability. Heavier than MOSSE and accurate on slow, large targets.</p>
+            <div class="flag">--matcher csrt</div>
+          </article>
+          <article class="card matcher-card reveal">
+            <svg class="glyph" viewBox="0 0 200 64" aria-hidden="true">
+              <g fill="none" stroke="#ededf3" stroke-width="1"><circle cx="100" cy="32" r="26" stroke-opacity=".25"/><circle cx="100" cy="32" r="18" stroke-opacity=".5"/><circle cx="100" cy="32" r="10" stroke-opacity=".9"/></g>
+              <circle cx="100" cy="32" r="2.5" fill="#ededf3"/>
+              <path d="M20 32h50M130 32h50" stroke="#ededf3" stroke-opacity=".3" stroke-dasharray="2 4"/>
+            </svg>
+            <h3 class="h-sm">KCF</h3>
+            <p>A kernelized correlation filter. It is faster than CSRT and similarly accurate in practice.</p>
+            <div class="flag">--matcher kcf</div>
+          </article>
+          <article class="card matcher-card reveal">
+            <svg class="glyph" viewBox="0 0 200 64" aria-hidden="true">
+              <g fill="#ededf3">
+                <rect x="78" y="10" width="10" height="10" fill-opacity=".9"/><rect x="90" y="10" width="10" height="10" fill-opacity=".4"/><rect x="102" y="10" width="10" height="10" fill-opacity=".7"/><rect x="114" y="10" width="10" height="10" fill-opacity=".2"/>
+                <rect x="78" y="22" width="10" height="10" fill-opacity=".3"/><rect x="90" y="22" width="10" height="10" fill-opacity=".8"/><rect x="102" y="22" width="10" height="10" fill-opacity=".5"/><rect x="114" y="22" width="10" height="10" fill-opacity=".9"/>
+                <rect x="78" y="34" width="10" height="10" fill-opacity=".6"/><rect x="90" y="34" width="10" height="10" fill-opacity=".2"/><rect x="102" y="34" width="10" height="10" fill-opacity=".9"/><rect x="114" y="34" width="10" height="10" fill-opacity=".4"/>
+                <rect x="78" y="46" width="10" height="10" fill-opacity=".8"/><rect x="90" y="46" width="10" height="10" fill-opacity=".5"/><rect x="102" y="46" width="10" height="10" fill-opacity=".3"/><rect x="114" y="46" width="10" height="10" fill-opacity=".7"/>
+              </g>
+            </svg>
+            <h3 class="h-sm">NCC</h3>
+            <p>Normalized cross-correlation, the v1 baseline. It uses a rigid template and is useful for sanity-checking the pipeline.</p>
+            <div class="flag">--matcher ncc</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Analysis ============ -->
+    <section class="section" id="analysis">
+      <div class="container">
+        <div class="split reverse">
+          <div class="split-copy reveal">
+            <span class="eyebrow">Analysis</span>
+            <h2 class="h-lg">Every frame gets a verdict.</h2>
+            <p class="lede">Confidence fuses NCC and PSR into a score from 0 to 1. A strong match updates the model, a weak one freezes it, and a lost target widens the search and restores the original template.</p>
+            <div class="states">
+              <div class="state"><i class="st-T"></i><b>TRACKING</b><span>0.70 or higher. Update the model.</span></div>
+              <div class="state"><i class="st-U"></i><b>UNCERTAIN</b><span>0.45 to 0.70. Freeze the model.</span></div>
+              <div class="state"><i class="st-L"></i><b>LOST</b><span>Below 0.45. Coast on the prediction.</span></div>
+              <div class="state"><i class="st-R"></i><b>REACQUIRING</b><span>Widen the search. Re-lock at 0.70.</span></div>
+            </div>
+          </div>
+
+          <div class="card analysis-card reveal">
+            <div class="chart-readout">
+              <span>Sample run · <strong data-readout>Hover the chart or click the timeline</strong></span>
+              <span class="tag">IMG_1464.MOV</span>
+            </div>
+            <div class="chart-wrap" data-chart>
+              <svg viewBox="0 0 600 200" aria-label="Confidence over 320 frames with strong and weak threshold lines" role="img"></svg>
+              <div class="chart-cursor"></div>
+            </div>
+            <div class="timeline timeline-lg" data-timeline role="slider" aria-label="Status timeline" tabindex="0" aria-valuemin="1" aria-valuemax="320" aria-valuenow="1"></div>
+            <div class="legend">
+              <span><i class="st-T"></i>Tracking</span>
+              <span><i class="st-U"></i>Uncertain</span>
+              <span><i class="st-L"></i>Lost</span>
+              <span><i class="st-R"></i>Reacquiring</span>
+            </div>
+            <dl class="summary" data-summary></dl>
+          </div>
+        </div>
+
+        <div class="grid grid-3" style="margin-top: var(--spacing-72)">
+          <article class="card feature-card reveal">
+            <div class="feature-icon"><svg viewBox="0 0 20 20" fill="none"><path d="M2 14l4-5 4 3 4-7 4 4" stroke="#ededf3" stroke-width="1.4" stroke-linejoin="round"/><path d="M2 7h16" stroke="#ededf3" stroke-opacity=".4" stroke-dasharray="2 2"/></svg></div>
+            <h3 class="h-sm">Live confidence chart</h3>
+            <p>Confidence over time, drawn against the strong and weak thresholds so you can see a drift before it becomes a loss.</p>
+          </article>
+          <article class="card feature-card reveal">
+            <div class="feature-icon"><svg viewBox="0 0 20 20" fill="none"><rect x="2" y="8" width="16" height="4" rx="1" stroke="#ededf3" stroke-width="1.4"/><path d="M11 5v10" stroke="#ededf3" stroke-width="1.4"/></svg></div>
+            <h3 class="h-sm">Status timeline</h3>
+            <p>One band per frame, shaded by state. Click anywhere to jump the video to exactly where the lock was lost.</p>
+          </article>
+          <article class="card feature-card reveal">
+            <div class="feature-icon"><svg viewBox="0 0 20 20" fill="none"><rect x="3" y="3" width="14" height="14" rx="2" stroke="#ededf3" stroke-width="1.4"/><path d="M6 13V9M10 13V6M14 13v-2" stroke="#ededf3" stroke-width="1.4"/></svg></div>
+            <h3 class="h-sm">Summary card</h3>
+            <p>Frames processed, mean and median FPS, time in each state, the longest locked streak and the number of reacquisitions.</p>
+          </article>
+          <article class="card feature-card reveal">
+            <div class="feature-icon"><svg viewBox="0 0 20 20" fill="none"><rect x="2" y="4" width="7" height="12" rx="1.5" stroke="#ededf3" stroke-width="1.4"/><rect x="11" y="4" width="7" height="12" rx="1.5" stroke="#ededf3" stroke-width="1.4"/></svg></div>
+            <h3 class="h-sm">Side-by-side compare</h3>
+            <p>Run two matchers on the same box and play them next to each other, with a results table underneath.</p>
+          </article>
+          <article class="card feature-card reveal">
+            <div class="feature-icon"><svg viewBox="0 0 20 20" fill="none"><path d="M10 3v10M6 9l4 4 4-4M3 16h14" stroke="#ededf3" stroke-width="1.4" stroke-linejoin="round"/></svg></div>
+            <h3 class="h-sm">Export</h3>
+            <p>Write the annotated video to any path, with a progress bar while it renders.</p>
+          </article>
+          <article class="card feature-card reveal">
+            <div class="feature-icon"><svg viewBox="0 0 20 20" fill="none"><path d="M4 5h12M4 10h12M4 15h7" stroke="#ededf3" stroke-width="1.4"/><circle cx="15" cy="15" r="2" stroke="#ededf3" stroke-width="1.4"/></svg></div>
+            <h3 class="h-sm">Presets and history</h3>
+            <p>Save and load tuning presets from tracker.yaml, and keep a list of past runs with their metrics.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Multi-target ============ -->
+    <section class="section" id="multi">
+      <div class="container split">
+        <div class="split-copy reveal">
+          <span class="eyebrow">Multi-target</span>
+          <h2 class="h-lg">Many targets.<br>One primary.</h2>
+          <p class="lede">For look-alike objects, multi-target mode keeps identities apart by motion. Every track gets an ID, a status and a confidence value. Click any object to make it the primary target.</p>
+          <ul class="facts">
+            <li><strong>Track list</strong><span>P0 for the primary target and D1, D2 and so on for the other detections.</span></li>
+            <li><strong>Heat map</strong><span>Overlay the correlation response computed from parallel tiles.</span></li>
+          </ul>
+        </div>
+
+        <div class="card multi-card reveal">
+          <div class="multi-scene" data-scene>
+            <svg viewBox="0 0 480 223.5" preserveAspectRatio="xMidYMid meet" aria-label="Four rockets launching over a ridge, each with a tracking box and ID label" role="img">
+              <defs>
+                <radialGradient id="sHeat"><stop offset="0" stop-color="#ededf3" stop-opacity=".55"/><stop offset=".35" stop-color="#ededf3" stop-opacity=".18"/><stop offset="1" stop-color="#ededf3" stop-opacity="0"/></radialGradient>
+              </defs>
+              <image href="assets/targets/salvo-launch.jpg" width="480" height="223.5" preserveAspectRatio="none"/>
+              <rect width="480" height="223.5" fill="#0b0d18" opacity=".22"/>
+              <g class="heat">
+                <g stroke="#ededf3" stroke-opacity=".08">
+                  <path d="M80 0V223.5M160 0V223.5M240 0V223.5M320 0V223.5M400 0V223.5M0 74.5H480M0 149H480"/>
+                </g>
+                <circle cx="55" cy="79.5" r="34" fill="url(#sHeat)"/>
+                <circle cx="341" cy="74.5" r="28" fill="url(#sHeat)" opacity=".8"/>
+                <circle cx="443.5" cy="61" r="26" fill="url(#sHeat)" opacity=".55"/>
+                <circle cx="193" cy="191" r="22" fill="url(#sHeat)" opacity=".35"/>
+              </g>
+
+              <g class="trk primary" data-trk="0">
+                <rect class="box" x="48.5" y="53.5" width="13" height="51"/>
+                <rect class="lbl-bg" x="48.5" y="35" width="92" height="14" rx="7"/>
+                <text class="lbl" x="55" y="45">P0 · TRACKING</text>
+              </g>
+              <g class="trk" data-trk="1">
+                <rect class="box" x="334.5" y="51.5" width="13" height="46"/>
+                <rect class="lbl-bg" x="334.5" y="33" width="92" height="14" rx="7"/>
+                <text class="lbl" x="341" y="43">D1 · TRACKING</text>
+              </g>
+              <g class="trk" data-trk="2">
+                <rect class="box" x="437.5" y="39.5" width="12" height="43"/>
+                <rect class="lbl-bg" x="351.5" y="87" width="98" height="14" rx="7"/>
+                <text class="lbl" x="358" y="97">D2 · UNCERTAIN</text>
+              </g>
+              <g class="trk" data-trk="3">
+                <rect class="box" x="185.5" y="167.5" width="15" height="47"/>
+                <rect class="lbl-bg" x="185.5" y="149" width="114" height="14" rx="7"/>
+                <text class="lbl" x="192" y="159">D3 · REACQUIRING</text>
+              </g>
+            </svg>
+          </div>
+
+          <div class="tracks">
+            <div class="tracks-head"><span>Tracks</span><span class="num">4 active</span></div>
+            <button class="track-row primary" type="button" data-row="0">
+              <span class="track-id" data-id>P0</span>
+              <span class="track-meta"><small>TRACKING</small><span class="bar"><i style="width:92%"></i></span></span>
+              <span class="track-conf">0.92</span>
+            </button>
+            <button class="track-row" type="button" data-row="1">
+              <span class="track-id" data-id>D1</span>
+              <span class="track-meta"><small>TRACKING</small><span class="bar"><i style="width:84%"></i></span></span>
+              <span class="track-conf">0.84</span>
+            </button>
+            <button class="track-row" type="button" data-row="2">
+              <span class="track-id" data-id>D2</span>
+              <span class="track-meta"><small>UNCERTAIN</small><span class="bar"><i style="width:61%"></i></span></span>
+              <span class="track-conf">0.61</span>
+            </button>
+            <button class="track-row" type="button" data-row="3">
+              <span class="track-id" data-id>D3</span>
+              <span class="track-meta"><small>REACQUIRING</small><span class="bar"><i style="width:38%"></i></span></span>
+              <span class="track-conf">0.38</span>
+            </button>
+            <div class="heat-toggle">Correlation heat map <button class="switch on" type="button" role="switch" aria-checked="true" aria-label="Correlation heat map" data-heat></button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Stats ============ -->
+    <section class="section">
+      <div class="container">
+        <div class="stats">
+          <div class="stat reveal"><div class="big">0</div><p>GPUs or model weights. NumPy and OpenCV on the CPU.</p></div>
+          <div class="stat reveal"><div class="big">4</div><p>Swappable matchers behind one interface.</p></div>
+          <div class="stat reveal"><div class="big">4</div><p>Tracking states with confidence gates between them.</p></div>
+          <div class="stat reveal"><div class="big">1</div><p>Box is all it takes to start tracking.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Terminal ============ -->
+    <section class="section" id="terminal">
+      <div class="container split">
+        <div class="split-copy reveal">
+          <span class="eyebrow">Terminal</span>
+          <h2 class="h-lg">Prefer the command line?</h2>
+          <p class="lede">The workspace runs the same engine as the CLI. Any box you draw here can be reused as a <code>--roi</code> flag for a fair A/B test.</p>
+          <div class="keys">
+            <span class="key"><kbd>Space</kbd>Play or pause</span>
+            <span class="key"><kbd>←</kbd><kbd>→</kbd>Step a frame</span>
+            <span class="key"><kbd>Q</kbd>Quit</span>
+          </div>
+        </div>
+        <div class="card code-card reveal">
+          <div class="code-head"><span>Compare backends on one box</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre data-code><span class="c"># open this workspace on your own videos</span>
+python serve.py            <span class="c"># then visit http://127.0.0.1:8765</span>
+
+<span class="c"># same clip, same box, three matchers</span>
+python -m tracker data/trial1.MP4 --matcher mosse --roi 812,140,46,58
+python -m tracker data/trial1.MP4 --matcher csrt  --roi 812,140,46,58
+python -m tracker data/trial1.MP4 --matcher kcf   --roi 812,140,46,58
+
+<span class="c"># multi-target mode for look-alike objects</span>
+python -m tracker data/trial1.MP4 --multi --roi 812,140,46,58</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Closing CTA ============ -->
+    <section class="cta">
+      <div class="container reveal">
+        <h2 class="h-lg">Pick a clip. Draw a box.</h2>
+        <p class="lede">Load a video, choose a target and see where the lock holds.</p>
+        <form class="capture" data-capture novalidate>
+          <label class="capture-input">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="11" rx="2" stroke="#ededf3" stroke-width="1.4"/><path d="M13.5 8.5l4-2.5v8l-4-2.5" stroke="#ededf3" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            <span class="capture-text">Drop a video or choose a file</span>
+            <input type="file" accept="video/*,.mov,.mp4,.m4v,.avi,.mkv" hidden>
+          </label>
+          <button class="capture-btn" type="submit" hidden>Start tracking</button>
+        </form>
+        <p class="capture-note" aria-live="polite"></p>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ Footer ============ -->
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-top">
+        <div class="footer-brand">
+          <a class="brand" href="#top" data-home>
+            <img class="brand-logo" src="assets/logo.png" alt="" width="28" height="28">
+            <span>Lightweight Tracker</span>
+          </a>
+          <p>A CPU-only aerial object tracker in pure Python. Developed in collaboration with Megh Lad.</p>
+        </div>
+        <div>
+          <h4>Product</h4>
+          <ul><li><a href="#workspace">Workspace</a></li><li><a href="#matchers">Matchers</a></li><li><a href="#analysis">Analysis</a></li><li><a href="#multi">Multi-target</a></li></ul>
+        </div>
+        <div>
+          <h4>Engine</h4>
+          <ul><li><a href="#analysis">State machine</a></li><li><a href="#matchers">IMatcher interface</a></li><li><a href="#terminal">CLI reference</a></li></ul>
+        </div>
+        <div>
+          <h4>Roadmap</h4>
+          <ul><li><a href="#analysis">Ground-truth metrics</a></li><li><a href="#terminal">Benchmark table</a></li><li><a href="#analysis">YAML presets</a></li></ul>
+        </div>
+      </div>
+      <div class="disclaimer">
+        <p>Lightweight Tracker is an open research project built on NumPy and OpenCV. It does not use a GPU, deep learning or external model weights.</p>
+        <p>The rockets and missiles on the home screen are simulated in the browser, and the tracker overlays follow the engine’s state machine. The workspace shows that simulated feed until you open a video with the local server running (<code>python serve.py</code>). Your video is then tracked on this computer by the real engine. The analysis preview uses sample data.</p>
+      </div>
+    </div>
+  </footer>
+
+  <input type="file" accept="video/*,.mov,.mp4,.m4v,.avi,.mkv" hidden id="global-file">
+  <script src="hero.js?v=10"></script>
+  <script src="workspace.js?v=5"></script>
+  <script src="app.js?v=10"></script>
+</body>
+</html>

@@ -130,6 +130,22 @@ class TrackerMetrics:
             self.cur_streak = 0
             self.was_lost = True
 
+    def summary(self) -> dict:
+        """Run metrics as plain data (for the web UI)."""
+        if self.total == 0:
+            return {"frames": 0}
+        ms = np.array(self.frame_ms)
+        mean_ms, med_ms = float(ms.mean()), float(np.median(ms))
+        return {
+            "frames": self.total,
+            "fps_mean": 1000.0 / mean_ms if mean_ms > 0 else 0.0,
+            "fps_median": 1000.0 / med_ms if med_ms > 0 else 0.0,
+            "conf_mean": self.conf_sum / self.total,
+            "states": {s.value: self.counts[s] for s in TrackStatus},
+            "longest_streak": self.longest_streak,
+            "reacquisitions": self.reacquisitions,
+        }
+
     def print_summary(self, source_fps: float) -> None:
         if self.total == 0:
             print("\n[metrics] no frames processed")

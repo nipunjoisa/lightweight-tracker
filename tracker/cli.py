@@ -51,11 +51,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="CPU-only object tracker (Python / OpenCV). "
                     "No video path = open a file picker.")
     p.add_argument("video", nargs="?", help="path to a video file (omit for file picker)")
-    p.add_argument("--camera", type=int, default=None, help="use camera index instead of a file")
     p.add_argument("--matcher", default="mosse", choices=["mosse", "csrt", "kcf", "ncc"],
                    help="appearance model (default: mosse)")
-    p.add_argument("--roi", type=parse_roi, metavar="x,y,w,h",
-                   help="preset target box (skip manual selection; for fair A/B)")
+    p.add_argument("--roi", type=parse_roi, metavar="x,y,w,h", action="append",
+                   help="preset target box (skip manual selection; for fair A/B). "
+                        "With --multi, repeat it once per object; the first is the primary")
     p.add_argument("--learn", type=float, default=0.05,
                    help="online learn rate (default 0.05; MOSSE likes ~0.125)")
     p.add_argument("--anchor", type=float, default=0.0,
@@ -88,11 +88,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         adapt=not args.no_adapt,
         display=not args.no_display,
         output_path=args.output,
-        init_roi=args.roi,
+        init_roi=args.roi[0] if args.roi else None,
+        init_rois=list(args.roi or []),
     )
 
     video = args.video
-    if args.camera is None and not video:
+    if not video:
         print("no video given - opening file picker...")
         video = pick_video_file()
         if not video:
@@ -102,10 +103,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"selected: {video}")
 
     source = VideoSource()
-    ok = source.open_camera(args.camera) if args.camera is not None else source.open_file(video)
-    if not ok or not source.is_opened():
-        print(f"error: could not open {'camera' if args.camera is not None else video}",
-              file=sys.stderr)
+    if not source.open_file(video) or not source.is_opened():
+        print(f"error: could not open {video}", file=sys.stderr)
         return 2
 
     if args.multi:

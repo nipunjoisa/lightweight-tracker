@@ -2,10 +2,13 @@
 data/
 outputs/
 
-# Build files
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
 build/
-cmake-build-debug/
-cmake-build-release/
+dist/
 
 # VSCode
 .vscode/
@@ -15,16 +18,3 @@ cmake-build-release/
 
 # Logs
 *.log
-
-# Binaries
-*.exe
-*.out
-*.o
-*.obj
-*.a
-*.so
-*.dll
-# Python
-__pycache__/
-*.pyc
-.venv/

@@ -311,6 +311,55 @@ class MosseMatcher(IMatcher):
         return out
 
     # ---- multi-target detection --------------------------------------------
+    def scan(self, frame, max_peaks: int, psr_floor: float, proposals: int = 0) -> List[MatchResult]:
+        """Like detect() over the whole frame, but fast enough to run often.
+
+        Candidate places come from one normalized cross-correlation of the original
+        appearance over a downscaled frame; each is then checked with the real filter
+        (peak position and PSR), exactly as detect() scores its grid points."""
+        if self.H is None or self.original is None or max_peaks <= 0:
+            return []
+        gray = to_gray(frame)
+        fw, fh = self.fsize
+        k = min(1.0, 24.0 / max(1, min(fw, fh)))
+        small = cv2.resize(gray, (max(8, int(gray.shape[1] * k)), max(8, int(gray.shape[0] * k))),
+                           interpolation=cv2.INTER_AREA) if k < 1.0 else gray
+        tmpl = cv2.resize(np.clip(self.original, 0, 255).astype(np.uint8),
+                          (max(4, int(round(fw * k))), max(4, int(round(fh * k)))),
+                          interpolation=cv2.INTER_AREA)
+        if tmpl.shape[0] >= small.shape[0] or tmpl.shape[1] >= small.shape[1]:
+            return []
+        r = cv2.matchTemplate(small, tmpl, cv2.TM_CCOEFF_NORMED)
+        th, tw = tmpl.shape[:2]
+        centers = []
+        for _ in range(proposals or 3 * max_peaks):
+            _, mx, _, loc = cv2.minMaxLoc(r)
+            if mx <= 0.0:
+                break
+            centers.append(((loc[0] + tw * 0.5) / k, (loc[1] + th * 0.5) / k))
+            r[max(0, loc[1] - th // 2):loc[1] + th // 2 + 1, max(0, loc[0] - tw // 2):loc[0] + tw // 2 + 1] = -1.0
+        if not centers:
+            return []
+
+        def one(c):
+            _, peak, psr = self._correlate(self._preprocess(_sub_pix(gray, self.fsize, c)))
+            return ((c[0] + (peak[0] - fw * 0.5), c[1] + (peak[1] - fh * 0.5)), psr)
+
+        cands = sorted(_pmap(one, centers), key=lambda t: t[1], reverse=True)
+        min_dist = 0.5 * min(fw, fh)
+        out: List[MatchResult] = []
+        for (cx, cy), psr in cands:
+            if psr < psr_floor:
+                break
+            if any(math.hypot(m.box[0] + m.box[2] * 0.5 - cx, m.box[1] + m.box[3] * 0.5 - cy) < min_dist
+                   for m in out):
+                continue
+            out.append(MatchResult(box=(cx - fw * 0.5, cy - fh * 0.5, float(fw), float(fh)),
+                                   ncc=clamp01(psr / 12.0), psr=psr, valid=True))
+            if len(out) >= max_peaks:
+                break
+        return out
+
     def detect(self, frame, region, max_peaks: int, psr_floor: float) -> List[MatchResult]:
         """Up to max_peaks candidate locations read from the correlation heat map.
 

@@ -16,7 +16,9 @@ You draw a box on frame 1. The tracker holds lock using Kalman prediction, a plu
 
 **v2.2** — running the tracker with no video path opens a native file-picker dialog (macOS via `osascript`, Linux via `zenity`, `tkinter` fallback) so you can choose a video from your machine, then draw the target box on frame 1.
 
-**v2.3 (current)** — the whole project is now **pure Python**. The C++17/CMake implementation was ported module-for-module (same state machine, thresholds, MOSSE filter, rotation recovery, Kalman model and multi-target tracker), so there is nothing to compile. The last C++ version is preserved in git history (`git log -- src/`).
+**v2.3** — the whole project is now pure Python (NumPy + OpenCV): install the requirements and run.
+
+**v2.4 (current)** — a browser workspace (`python serve.py`) runs the real engine on your own videos: open a clip, choose **single target** or **multi target**, draw the box(es), and watch the tracked result with a confidence chart, status timeline and MP4 export. Multi-target mode also accepts several user-marked objects (several boxes in the UI, or a repeated `--roi` on the CLI).
 
 **v3 (next)** — keep the baseline as MOSSE + re-detector + Kalman for single-target, supported by the multi-target path. Next planned work is scale-aware detection for tiny targets and selective full-sweep gating for the multi-target detector, so the system only runs the expensive heat-map sweep when a track is uncertain or lost.
 
@@ -53,7 +55,7 @@ Kalman state vector: `[cx, cy, vx, vy, w, h]`. Measurement: `[cx, cy, w, h]`.
 
 ## Install
 
-Requires Python ≥ 3.9. No compiler or CMake needed.
+Requires Python ≥ 3.9.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate   # optional but recommended
@@ -61,6 +63,22 @@ pip install -r requirements.txt                       # numpy + opencv-python
 ```
 
 Works with OpenCV 4.x and 5.x. If `cv2.TrackerCSRT_create` / `cv2.TrackerKCF_create` are missing (rare on some OpenCV 4.x builds), install `opencv-contrib-python` instead.
+
+---
+
+## Workspace (browser UI)
+
+```bash
+python serve.py          # then open http://127.0.0.1:8765
+```
+
+1. **Open a video:** use the upload pill, the **Open video** button, or drag a file onto the page. It is copied to `outputs/uploads/` and never leaves your computer.
+2. **Choose a mode:** pick **Single target** (one object, any matcher) or **Multi target** (several look-alike objects, MOSSE). You can switch later from the **Single · Multi** control in the workspace bar.
+3. **Draw:** drag a box on the first frame. In multi-target mode, drag one box per object; the first box is the primary target (`P0`) and the rest become protected tracks (`T1`, `T2`, …). Remove a box from the Targets list or press Backspace.
+4. **Run tracking:** frames stream in as the engine processes them. Use Space to play or pause, the arrow keys to step, or click the chart or timeline to jump to a frame. Click a track to show it in the side panel.
+5. **Download MP4:** this saves the annotated video once the run finishes.
+
+The server uses only the standard library on top of the tracker's own NumPy/OpenCV dependencies and listens on `127.0.0.1` only. Pass `--port` to change the port.
 
 ---
 
@@ -84,17 +102,17 @@ python -m tracker data/trial1.MP4 --matcher kcf   --roi 812,140,46,58 --output o
 # multi-target mode for look-alike objects
 python -m tracker data/trial1.MP4 --matcher mosse --multi --roi 812,140,46,58 --output outputs/videos/multi.mp4
 
+# multi-target with several marked objects (first --roi is the primary)
+python -m tracker data/trial1.MP4 --multi --roi 812,140,46,58 --roi 400,220,44,56
+
 # NCC baseline (v1 matcher, slowest to drift but weakest on fast targets)
 python -m tracker data/trial1.MP4 --matcher ncc
-
-# webcam
-python -m tracker --camera 0
 
 # headless (no GUI window, still writes video)
 python -m tracker data/trial2.MP4 --no-display --output outputs/videos/redetectorbike.mp4
 ```
 
-On frame 1, drag a box around the target, then press **Enter** or **Space** to confirm. Press `q` or **Esc** to stop early. Metrics print to the terminal at the end.
+On frame 1, drag a box around the target, then press **Enter** or **Space** to confirm. In `--multi` mode you can mark several objects: confirm each box with **Enter**, then press **Esc** to start. Press `q` or **Esc** to stop early. Metrics print to the terminal at the end.
 
 ---
 
@@ -103,7 +121,7 @@ On frame 1, drag a box around the target, then press **Enter** or **Space** to c
 | Flag | Default | Notes |
 |---|---|---|
 | `--matcher <name>` | `mosse` | `mosse` · `csrt` · `kcf` · `ncc` |
-| `--roi x,y,w,h` | (manual) | Preset box; required for fair backend comparisons |
+| `--roi x,y,w,h` | (manual) | Preset box; required for fair backend comparisons. Repeat it with `--multi` to mark several objects |
 | `--learn <f>` | `0.05` | Template learn rate. MOSSE works best around `0.125` |
 | `--anchor <f>` | `0` | MOSSE pull-back toward the frame-1 filter (0 = off) |
 | `--prior <f>` | `0` | Velocity-oriented motion prior width (0 = off) |
@@ -112,7 +130,6 @@ On frame 1, drag a box around the target, then press **Enter** or **Space** to c
 | `--no-adapt` | — | Freeze the appearance model (diagnostic) |
 | `--output <path>` | `outputs/videos/tracked.mp4` | Annotated video path |
 | `--no-display` | — | Headless mode |
-| `--camera <i>` | — | Use webcam index `i` instead of a file |
 
 ---
 
@@ -169,10 +186,14 @@ tracker/
   engine.py       — VideoSource + TrackerEngine (single-target main loop)
   multi.py        — MultiTargetTracker (motion-track manager) + run loop
   cli.py          — argument parsing, file picker; entry point
+  server.py       — local web server + JSON/SSE API for the workspace UI
+serve.py             — starts the workspace UI (python serve.py)
+ui/                  — the browser workspace (index.html, styles.css, hero.js, workspace.js, app.js)
 configs/tracker.yaml — config file (fields defined, parsing not yet wired)
 requirements.txt
 data/                — test clips (not committed; git-ignored)
-outputs/videos/      — written here by default
+outputs/videos/      — written here by default (also the workspace's exports)
+outputs/uploads/     — videos opened in the workspace
 ```
 
 ---

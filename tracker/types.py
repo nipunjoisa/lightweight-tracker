@@ -75,3 +75,5 @@ class TrackerConfig:
     display: bool = True
     output_path: str = "outputs/videos/tracked.mp4"
     init_roi: Optional[Tuple[int, int, int, int]] = None
+    # Multi-target mode: every box the user marked (first one is the primary target).
+    init_rois: List[Tuple[int, int, int, int]] = field(default_factory=list)
